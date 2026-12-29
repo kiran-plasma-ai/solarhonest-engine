@@ -114,8 +114,8 @@ The suite covers 72 checks across seasonal/yield behavior, self-consumption, bat
 
 ## License and attribution
 
-Status: synced with `solarpv-11ty` engine commit for battery grid trading / peak export (80 tests).
+Status: synced with `solarpv-11ty` engine commit for battery grid trading / peak export.
 
-Code and documentation in this repository are licensed under **CC BY-SA 4.0** — see [LICENSE](LICENSE). You may use, modify and share it, including commercially, with attribution and share-alike.
+Code and documentation in this repository are licensed under the **Apache License, Version 2.0** — see [LICENSE](LICENSE). You may use, modify and distribute it, including commercially, subject to the Apache 2.0 notice and attribution terms.
 
 The Solar Honest site additionally uses country price datasets and hourly day-ahead price series with their own licences (hourly day-ahead data: Energy-Charts / Fraunhofer ISE and Energinet Energi Data Service, CC BY 4.0). Those datasets are not bundled here.

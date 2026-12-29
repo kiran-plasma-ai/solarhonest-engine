@@ -21,7 +21,7 @@
     "calculator",
     "energy"
   ],
-  "license": "CC-BY-SA-4.0",
+  "license": "Apache-2.0",
   "engines": {
     "node": ">=18"
   }
