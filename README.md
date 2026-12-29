@@ -63,6 +63,7 @@ Country-policy and optional features:
 | `netMeteringFeePerKwh` | Per-kWh fee deducted from the retail credit for netted kWh (e.g. Lithuania option 1) |
 | `hourlyImportPrices`, `hourlyExportPrices` | Optional 8,760 hourly price arrays (ignored under net metering); each mean should equal the flat price |
 | `exportFeePerKwh` | Per-kWh fee deducted from feed-in-paid exports (e.g. Dutch terugleverkosten); net-metered kWh use `netMeteringFeePerKwh` |
+| `allowBatteryGridTrading`, `gridTradeMarginPerKwh` | Optional hourly-price battery grid trading: charge at the day's cheapest hours and export at the day's best export hours (0.5C cap) when the spread clears the margin after round-trip efficiency (default margin 0.05/kWh) |
 | `systemLossPct` | Combined shading/soiling/inverter-mismatch loss, 0–50% |
 | `exportLimitKw`, `phases` | Per-phase export limit and phase count |
 | `batteryEfficiency`, `batteryLifespanYears`, `batteryCost` | Battery round-trip efficiency (default 0.85), replacement interval, cost |
@@ -93,12 +94,13 @@ Validation of inputs, country data and UI live in the Solar Honest site reposito
 - **Battery:** each hour solar covers load first; surplus charges the battery up to a utilization-adjusted capacity; deficits are covered by battery then grid. Default round-trip efficiency 0.85, initial SOC 0. Replacement intervals are counted in the lifetime cashflow.
 - **Net metering:** annual or monthly kWh offset at retail (minus `netMeteringFeePerKwh`); only excess receives feed-in.
 - **Hourly prices:** optional 8,760 import/export arrays. Import prices scale with price growth in later years; export prices stay flat like the flat feed-in convention. Values are floored at 0 (no negative-price export/import credits).
+- **Battery grid trading (optional):** with hourly prices, `allowBatteryGridTrading` charges the battery from the grid in the day's cheapest import hours and exports battery power at the day's best export hours, limited to 0.5C. Trades only fire when the daily spread clears `gridTradeMarginPerKwh` after throughput efficiency; a conservative same-day heuristic (no capacity tariff or standing charges).
 - **Economics:** undiscounted simple payback (upfront ÷ year-1 net benefit) and a multi-year dynamic payback; NPV discounts yearly net cashflows; replacements (inverter/battery) are included when the new equipment serves ≥50% of its life.
 
 Known limitations (same as the public [methodology](https://solarhonest.eu/methodology/)):
 
 - No site shading/orientation/weather beyond `monthlySolarFrac` and `systemLossPct`; inverter clipping, inter-annual weather variability and temperature-dependent heat-pump COP are not modelled (seasonal SCOP is supplied by the caller via `annualHeatingElecKwh`).
-- Battery grid charging/arbitrage, capacity tariffs, dynamic net metering and negative-price curtailment are not modelled.
+- Battery grid trading is a conservative same-day heuristic (0.5C, margin-gated, ignores market-specific grid-charging prohibitions); capacity tariffs, dynamic net metering and negative-price curtailment are not modelled.
 - Hourly price arrays are a price shape only; taxes/levies/margin are assumed constant and the annual mean is set by the flat price inputs.
 - No standing charges, VAT or subsidy application; the caller supplies after-subsidy/gross costs and all-in prices as appropriate.
 
@@ -111,6 +113,8 @@ npm test
 The suite covers 72 checks across seasonal/yield behavior, self-consumption, battery dispatch, net metering (annual, monthly, oversize, LT fee), hourly pricing, export fees, H-tarifa, shading loss, payback/NPV math and replacement timing. Tests are deterministic and use no network.
 
 ## License and attribution
+
+Status: synced with `solarpv-11ty` engine commit for battery grid trading / peak export (80 tests).
 
 Code and documentation in this repository are licensed under **CC BY-SA 4.0** — see [LICENSE](LICENSE). You may use, modify and share it, including commercially, with attribution and share-alike.
 

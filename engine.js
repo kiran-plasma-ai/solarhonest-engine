@@ -341,7 +341,39 @@
     let gridImport = 0;
     let importCost = 0;
     let exportRevenueValue = 0;
+    let gridChargeEnergy = 0;
+    let gridExportEnergy = 0;
+    let gridChargeCost = 0;
+    let gridExportRevenue = 0;
     const hourBase = dayOfYear * 24;
+    // Daily price thresholds for optional grid trading. The battery may buy at
+    // the day's cheapest import hours and/or sell at the day's best export hours
+    // only when the round-trip spread clears the configured margin.
+    let gridTradeActive = false;
+    let gridTradeAllowExport = false;
+    let dayMinImport = Infinity;
+    let dayAvgImport = 0;
+    let dayMaxExport = -Infinity;
+    if (hourlyPrices && hourlyPrices.gridTrading && batteryCap > 0) {
+      for (let h = 0; h < 24; h++) {
+        const idx = hourBase + h;
+        const imp = Math.max(0, hourlyPrices.importPrices[idx]) * importPriceFactor;
+        const exp = Math.max(0, hourlyPrices.exportPrices[idx] - exportFeePerKwh);
+        if (imp < dayMinImport) dayMinImport = imp;
+        dayAvgImport += imp / 24;
+        if (exp > dayMaxExport) dayMaxExport = exp;
+      }
+      const margin = hourlyPrices.tradeMargin || 0;
+      // Buying at the day's cheapest hours is only assumed to pay off if it
+      // undercuts the day's average import price after round-trip losses; selling
+      // requires the best export price to clear the same bar. This avoids
+      // triggering trades on days where a small import spread cannot cover
+      // efficiency losses and household demand timing.
+      const selfArb = dayAvgImport * batteryEff > dayMinImport + margin;
+      const exportArb = dayMaxExport * batteryEff > dayMinImport + margin;
+      gridTradeActive = selfArb || exportArb;
+      gridTradeAllowExport = exportArb;
+    }
     let heatingGridImport = 0;
     let heatingCoveredBySolar = 0;
     let batterySocHeatingSum = 0;
@@ -427,6 +459,30 @@
         const idx = hourBase + h;
         const impPrice = Math.max(0, hourlyPrices.importPrices[idx]) * importPriceFactor;
         const expPrice = Math.max(0, hourlyPrices.exportPrices[idx] - exportFeePerKwh);
+        if (gridTradeActive && batteryCap > 0) {
+          const powerCap = batteryCap * 0.5; // 0.5C heuristic
+          const isPeakExport = gridTradeAllowExport && expPrice > 0 && expPrice >= dayMaxExport - 0.005;
+          const isCheapImport = impPrice <= dayMinImport + 0.005;
+          if (isPeakExport && soc > 0) {
+            const deliverable = Math.min(soc * batteryEff, powerCap);
+            if (deliverable > 0) {
+              soc -= deliverable / batteryEff;
+              gridExportEnergy += deliverable;
+              gridExportRevenue += deliverable * expPrice;
+              exportRevenueValue += deliverable * expPrice;
+            }
+          } else if (isCheapImport) {
+            const room = Math.max(0, batteryCap - soc);
+            const qty = Math.min(room, powerCap);
+            if (qty > 0) {
+              soc += qty;
+              gridImport += qty;
+              hourGridImport += qty;
+              gridChargeEnergy += qty;
+              gridChargeCost += qty * impPrice;
+            }
+          }
+        }
         importCost += hourGridImport * impPrice;
         exportRevenueValue += hourExport * expPrice;
       }
@@ -434,7 +490,8 @@
 
     return {
       directSelfCon, batteryDischarge, batteryCharge,
-      exportEnergy, gridImport, importCost, exportRevenueValue, endSoc: soc,
+      exportEnergy, gridImport, importCost, exportRevenueValue,
+      gridChargeEnergy, gridExportEnergy, gridChargeCost, gridExportRevenue, endSoc: soc,
       heatingCoveredBySolar, batterySocHeatingSum, heatingSolarHourCount,
       heatingGridImport,
       batterySocAllHeatingSum, totalHeatingHours,
@@ -478,6 +535,13 @@
         // terugleverkosten). Applied to feed-in-paid exports; net-metered kWh use
         // netMeteringFeePerKwh instead. Clamped at zero (no negative export bill).
         exportFeePerKwh = 0,
+        // Optional battery grid trading with hourly prices: charge from the grid
+        // in the day's cheapest hours and export battery power at the day's most
+        // expensive export hours, only when the round-trip spread clears the
+        // margin. Conservative heuristic (0.5C power limit, perfect same-day
+        // knowledge of the price window, no capacity tariff/standing charge).
+        allowBatteryGridTrading = false,
+        gridTradeMarginPerKwh = 0.05,
         // Combined shading/soiling/inverter-mismatch loss (%), applied to annual production.
         systemLossPct = 0,
         heatingRatedElecKw = 0,
@@ -530,7 +594,12 @@
         && Array.isArray(hourlyImportPrices) && hourlyImportPrices.length >= 8760
         && Array.isArray(hourlyExportPrices) && hourlyExportPrices.length >= 8760;
       const hourlyPrices = hasHourly
-        ? { importPrices: hourlyImportPrices, exportPrices: hourlyExportPrices }
+        ? {
+            importPrices: hourlyImportPrices,
+            exportPrices: hourlyExportPrices,
+            gridTrading: allowBatteryGridTrading === true,
+            tradeMargin: Math.max(0, Number(gridTradeMarginPerKwh) || 0),
+          }
         : null;
       const nettedRate = (retailPrice) => Math.max(0, retailPrice - netMeteringFeePerKwh);
       const exportRevenue = (exportsKwh, gridImportKwh, retailPrice, exportsByMonth, importsByMonth) => {
@@ -563,6 +632,10 @@
       let year1GridImport = 0;
       let year1HourlyImportCost = 0;
       let year1HourlyExportValue = 0;
+      let year1GridCharged = 0;
+      let year1GridExported = 0;
+      let year1GridChargeCost = 0;
+      let year1GridExportRevenue = 0;
       let year1Benefit = 0;
       let year1BatteryDischarge = 0;
       let year1BatteryCharge = 0;
@@ -603,6 +676,10 @@
         year1GridImport += r.gridImport;
         year1HourlyImportCost += r.importCost;
         year1HourlyExportValue += r.exportRevenueValue;
+        year1GridCharged += r.gridChargeEnergy;
+        year1GridExported += r.gridExportEnergy;
+        year1GridChargeCost += r.gridChargeCost;
+        year1GridExportRevenue += r.gridExportRevenue;
         const monthIdx = dayOfYearToMonth(day) - 1;
         year1MonthExport[monthIdx] += r.exportEnergy;
         year1MonthImport[monthIdx] += r.gridImport;
@@ -813,6 +890,8 @@
       let totalLifetimeBaselineEnergyCost = 0;
       let totalLifetimeExportRevenue = 0;
       let totalLifetimeImportCost = 0;
+      let totalLifetimeGridCharged = 0;
+      let totalLifetimeGridExported = 0;
 
       // Carry battery SOC from previous year; start Year 1 empty (no free energy)
       let endOfYearSoc = batteryCapacityKwh > 0 ? batteryCapacityKwh * ENGINE_CONSTANTS.batteryInitialSocFraction : 0;
@@ -828,6 +907,8 @@
         let yearExport = 0;
         let yearHourlyImportCost = 0;
         let yearHourlyExportValue = 0;
+        let yearGridCharged = 0;
+        let yearGridExported = 0;
         let yearHeatingGridImport = 0;
         let yearBatterySoc = endOfYearSoc;
         const monthExport = new Array(12).fill(0);
@@ -856,6 +937,8 @@
           yearExport += r.exportEnergy;
           yearHourlyImportCost += r.importCost;
           yearHourlyExportValue += r.exportRevenueValue;
+          yearGridCharged += r.gridChargeEnergy;
+          yearGridExported += r.gridExportEnergy;
           yearHeatingGridImport += r.heatingGridImport;
           const mIdx = dayOfYearToMonth(day) - 1;
           monthExport[mIdx] += r.exportEnergy;
@@ -915,6 +998,8 @@
         const yearWoodCost = woodTons * pelletPricePerTon * priceFactor;
         const yearPetrolCost = petrolCostPerYear * priceFactor;
         totalLifetimeImportCost += yearImportCost;
+        totalLifetimeGridCharged += yearGridCharged;
+        totalLifetimeGridExported += yearGridExported;
         totalLifetimeEnergyCost += yearGridCost + yearGasCost + yearWoodCost + yearPetrolCost;
         totalLifetimeExportRevenue += yearExportValue;
 
@@ -971,6 +1056,12 @@
         year1ExportRevenue: year1ExportIncome,
         year1TotalEnergyCost,
         totalLifetimeImportCost,
+        gridChargedKwh: year1GridCharged,
+        gridExportedKwh: year1GridExported,
+        year1GridChargeCost,
+        year1GridExportRevenue,
+        totalLifetimeGridCharged,
+        totalLifetimeGridExported,
         year1BaselineEnergyCost,
         totalLifetimeExportRevenue,
         heatingCoveredBySolarKwh: year1HeatingCoveredBySolar,

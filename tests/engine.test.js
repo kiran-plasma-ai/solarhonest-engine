@@ -1,6 +1,7 @@
 /**
- * Solar Honest Engine tests — 365-day hourly model.
- * Run: node tests/engine.test.js
+ * Inline Engine Test — 365-Day Hourly Model
+ * Tests the extracted inline engine from engine-inline.js
+ * Validates against competitor benchmarks (Energy3000, professional simulation tools).
  */
 
 const fs = require('fs');
@@ -627,6 +628,38 @@ async function runTests() {
   assert('Export fee applies only to feed-in-paid excess under net metering',
     r23monthly.year1ExportRevenue - r23monthlyFee.year1ExportRevenue,
     Math.max(0, r23monthly.fedInKwh - r23monthly.year1GridImport) * 0.05, 1e-6);
+
+  // ============================================================================
+  section('TEST 24: Battery grid charging and peak export');
+  const r24Import = [], r24Export = [];
+  for (let i = 0; i < 8760; i++) {
+    const h = i % 24;
+    const cheap = h >= 8 && h <= 15;
+    const peak = h >= 16;
+    r24Import.push(cheap ? 0.02 : peak ? 0.40 : 0.10);
+    r24Export.push(cheap ? 0.01 : peak ? 0.30 : 0.05);
+  }
+  const r24base = {
+    ...r20base,
+    systemSizeKwp: 0, systemCost: 0,
+    batteryCapacityKwh: 5, batteryCost: 2500,
+    hourlyImportPrices: r24Import, hourlyExportPrices: r24Export,
+  };
+  const r24off = SolarCalc.solarCalculator(r24base);
+  const r24on = SolarCalc.solarCalculator({ ...r24base, allowBatteryGridTrading: true });
+  assertExact('Grid trading: charging happens', r24on.gridChargedKwh > 1000, true);
+  assertExact('Grid trading: battery exports to grid', r24on.gridExportedKwh > 500, true);
+  assertExact('Grid trading: off by default', r24off.gridChargedKwh, 0);
+  assertExact('Grid trading: improves year-1 net benefit', r24on.year1NetBenefit > r24off.year1NetBenefit, true);
+  const r24margin = SolarCalc.solarCalculator({ ...r24base, allowBatteryGridTrading: true, gridTradeMarginPerKwh: 1.0 });
+  assertExact('Grid trading: margin blocks unprofitable trades', r24margin.gridChargedKwh, 0);
+  const r24nohourly = SolarCalc.solarCalculator({
+    ...r24base, hourlyImportPrices: undefined, hourlyExportPrices: undefined, allowBatteryGridTrading: true,
+  });
+  assertExact('Grid trading: requires hourly prices', r24nohourly.gridChargedKwh, 0);
+  // Peak export revenue must be recorded on top of solar export revenue.
+  assertExact('Grid trading: grid export revenue tracked', r24on.year1GridExportRevenue > 0, true);
+  assertExact('Grid trading: grid charge cost tracked', r24on.year1GridChargeCost > 0, true);
 
   // ============================================================================
   // SUMMARY
